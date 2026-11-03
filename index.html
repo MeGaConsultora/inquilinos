@@ -673,10 +673,27 @@ async function doLogin() {
     localStorage.setItem('inq_email', data.user.email);
     if (data.refresh_token) localStorage.setItem('inq_refresh_token', data.refresh_token);
 
+    // Que el navegador ofrezca guardar la contraseña (ver ofrecerGuardarContrasena)
+    if (ofrecerGuardarContrasena(email, pass, usuarios[0]?.nombre) === 'recargar') { window.location.reload(); return; }
+
     await cargarApp();
   } catch(e) {
     showMsg('login', 'Email o contraseña incorrectos', 'error');
   }
+}
+
+// Una pantalla que ingresa sin cambiar de página (como este portal) no siempre hace que el navegador pregunte si
+// guardar la contraseña. En Chrome / Edge / Android se le entrega la credencial con la API de credenciales (muestra
+// el cartel de 'Guardar contraseña'). En Safari y Firefox, que no la tienen, se recarga la página: ven un ingreso
+// seguido de una navegación, que es lo que interpretan como 'ingresó bien'.
+function ofrecerGuardarContrasena(email, pass, nombre) {
+  try {
+    if (window.PasswordCredential && navigator.credentials && navigator.credentials.store) {
+      navigator.credentials.store(new PasswordCredential({ id: email, password: pass, name: nombre || email })).catch(() => {});
+      return 'api';
+    }
+  } catch(e) {}
+  return 'recargar';
 }
 
 async function mostrarFormularioCambioContrasena(token, usuarioId) {
