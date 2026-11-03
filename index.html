@@ -55,6 +55,8 @@
   .login-form { display:flex; flex-direction:column; gap:1rem; }
   .login-form input { padding:0.75rem 1rem; border:1.5px solid var(--border); border-radius:10px; font-family:'DM Sans',sans-serif; font-size:0.95rem; color:var(--ink); transition:border-color 0.2s; width:100%; }
   .login-form input:focus { outline:none; border-color:var(--accent); }
+  .login-form input[type=checkbox] { width:auto; padding:0; accent-color:var(--accent); flex:none; }
+  .login-mantener { display:flex; align-items:center; gap:8px; font-size:0.82rem; color:#666; cursor:pointer; }
   .pass-wrap { position:relative; width:100%; }
   .pass-wrap input { padding-right:2.6rem !important; }
   .pass-toggle { position:absolute; right:0.75rem; top:50%; transform:translateY(-50%); background:none; border:none; cursor:pointer; padding:2px; color:#999; display:flex; align-items:center; }
@@ -219,30 +221,31 @@
     <div class="login-tabs" style="display:none">
       <button class="login-tab active" onclick="switchTab('login',this)">Ingresar</button>
     </div>
-    <div id="login-panel" class="login-form">
-      <input type="email" id="login-email" placeholder="Email" autocomplete="off">
+    <form id="login-panel" class="login-form" method="post" onsubmit="event.preventDefault();doLogin()">
+      <input type="email" id="login-email" name="email" placeholder="Email" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" inputmode="email">
       <div class="pass-wrap">
-        <input type="password" id="login-pass" placeholder="Contraseña">
+        <input type="password" id="login-pass" name="password" placeholder="Contraseña" autocomplete="current-password">
         <button type="button" class="pass-toggle" onclick="togglePassVisibility('login-pass', this)" aria-label="Mostrar contraseña"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
       </div>
-      <button class="login-btn" onclick="doLogin()">Ingresar</button>
+      <label class="login-mantener"><input type="checkbox" id="login-mantener" checked> Mantener la sesión iniciada en este dispositivo</label>
+      <button type="submit" class="login-btn">Ingresar</button>
       <div style="text-align:center;margin-top:0.5rem">
-        <button onclick="showForgot()" style="background:none;border:none;color:#999;font-size:0.8rem;cursor:pointer;text-decoration:underline;font-family:'DM Sans',sans-serif">¿Olvidaste / querés cambiar tu contraseña?</button>
+        <button type="button" onclick="showForgot()" style="background:none;border:none;color:#999;font-size:0.8rem;cursor:pointer;text-decoration:underline;font-family:'DM Sans',sans-serif">¿Olvidaste / querés cambiar tu contraseña?</button>
       </div>
       <div id="login-msg"></div>
       <p style="text-align:center;font-size:0.76rem;color:#aaa;margin-top:1rem">¿Todavía no tenés acceso? Pedíselo a la inmobiliaria.</p>
-    </div>
+    </form>
     
-    <div id="forgot-panel" class="login-form" style="display:none">
+    <form id="forgot-panel" class="login-form" style="display:none" onsubmit="event.preventDefault();doForgot()">
       <p style="font-size:0.82rem;color:#666;text-align:center">Ingresá tu email y te enviaremos un link para restablecer tu contraseña.</p>
       <p style="font-size:0.76rem;color:#b8860b;text-align:center;background:#fff8e1;border-radius:6px;padding:6px 10px">⚠ El email puede llegar a la carpeta de Spam o No deseados — revisá ahí si no lo ves en la bandeja de entrada en unos minutos.</p>
-      <input type="email" id="forgot-email" placeholder="Tu email" autocomplete="off">
-      <button class="login-btn" onclick="doForgot()">Enviar link</button>
+      <input type="email" id="forgot-email" name="email" placeholder="Tu email" autocomplete="username" autocapitalize="none" spellcheck="false" inputmode="email">
+      <button type="submit" class="login-btn">Enviar link</button>
       <div style="text-align:center;margin-top:0.5rem">
-        <button onclick="showLoginPanel()" style="background:none;border:none;color:#999;font-size:0.8rem;cursor:pointer;text-decoration:underline;font-family:'DM Sans',sans-serif">← Volver</button>
+        <button type="button" onclick="showLoginPanel()" style="background:none;border:none;color:#999;font-size:0.8rem;cursor:pointer;text-decoration:underline;font-family:'DM Sans',sans-serif">← Volver</button>
       </div>
       <div id="forgot-msg"></div>
-    </div>
+    </form>
     <div id="registro-panel" class="login-form" style="display:none">
       <p style="font-size:0.82rem;color:#666;text-align:center;line-height:1.5">Para acceder al portal necesitás una invitación de MeGa Consultora. Comunicate con la inmobiliaria para obtener tu acceso.</p>
       <div id="registro-msg"></div>
@@ -326,6 +329,9 @@ async function sbRpc(fn, token) {
   const r = await fetch(`${SB_URL}/rest/v1/rpc/${fn}`, { method: 'POST', headers: getHeaders(token), body: '{}' });
   if (!r.ok) throw new Error(await r.text());
   return r.json();
+}
+function emailDelToken(t) {
+  try { return JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).email || ''; } catch(e) { return ''; }
 }
 function uidDelToken(t) {
   try { return JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).sub || ''; } catch(e) { return ''; }
@@ -627,6 +633,9 @@ async function doLogin() {
     userToken = data.access_token;
     currentUser = { token: data.access_token, email: data.user.email };
 
+    // "Mantener la sesión iniciada" (tildado por defecto): define cuánto tarda en cerrarse sola por inactividad
+    try { localStorage.setItem('inq_mantener', document.getElementById('login-mantener')?.checked === false ? '0' : '1'); } catch(e) {}
+
     // Verify user is approved
     const usuarios = await sbGetWithRefresh('usuarios', `email=eq.${encodeURIComponent(email)}&select=*`, data.access_token);
     if (!usuarios.length || !usuarios[0].aprobado) {
@@ -682,7 +691,8 @@ async function mostrarFormularioCambioContrasena(token, usuarioId) {
       <div style="font-size:2rem;text-align:center;margin-bottom:1rem">🔑</div>
       <h2 style="font-family:'DM Serif Display',serif;text-align:center;margin-bottom:0.5rem">Cambiá tu contraseña</h2>
       <p style="color:#888;font-size:0.88rem;text-align:center;margin-bottom:1.5rem">Por seguridad, necesitás cambiar tu contraseña temporal antes de continuar.</p>
-      <div style="display:flex;flex-direction:column;gap:1rem">
+      <form method="post" onsubmit="event.preventDefault();confirmarCambioContrasena('${token}','${usuarioId}')" style="display:flex;flex-direction:column;gap:1rem">
+        <input type="email" name="email" autocomplete="username" value="${currentUser?.email || ''}" readonly tabindex="-1" aria-hidden="true" style="position:absolute;opacity:0;height:0;width:0;padding:0;border:0;pointer-events:none">
         <div>
           <label style="font-size:0.82rem;color:#666;display:block;margin-bottom:4px">Nueva contraseña</label>
           <div style="position:relative">
@@ -700,11 +710,11 @@ async function mostrarFormularioCambioContrasena(token, usuarioId) {
           </div>
         </div>
         <div id="cambio-pass-msg" style="font-size:0.82rem;display:none"></div>
-        <button onclick="confirmarCambioContrasena('${token}','${usuarioId}')"
+        <button type="submit"
           style="background:var(--green);color:white;border:none;border-radius:8px;padding:12px;font-size:0.95rem;font-weight:600;cursor:pointer;font-family:'DM Sans',sans-serif">
           Guardar contraseña
         </button>
-      </div>
+      </form>
     </div>
   `;
 }
@@ -819,9 +829,6 @@ async function doForgot() {
     el.className = 'login-msg error';
   }
 }
-document.addEventListener('keydown', e => {
-  if (e.key==='Enter' && document.getElementById('login-screen').style.display!=='none') doLogin();
-});
 
 // ============================================================
 // APP
@@ -938,7 +945,13 @@ async function activarNotificacionesPush() {
 // doLogout(). De paso, esto evita que alguien se quede viendo datos
 // desactualizados por tener el portal abierto demasiado tiempo sin
 // recargar — al volver a entrar, siempre carga todo de cero.
-const INACTIVIDAD_LIMITE_MS = 60 * 60 * 1000; // 1 hora
+// Con "Mantener la sesión iniciada" (lo normal) la sesión aguanta 14 días sin uso; sin ese tilde (dispositivo
+// compartido) se cierra a la hora. 14 días entra en el máximo de setTimeout (~24 días).
+const INACTIVIDAD_LIMITE_CORTO_MS = 60 * 60 * 1000;
+const INACTIVIDAD_LIMITE_LARGO_MS = 14 * 24 * 60 * 60 * 1000;
+function inactividadLimite() {
+  try { return localStorage.getItem('inq_mantener') === '0' ? INACTIVIDAD_LIMITE_CORTO_MS : INACTIVIDAD_LIMITE_LARGO_MS; } catch(e) { return INACTIVIDAD_LIMITE_LARGO_MS; }
+}
 const INACTIVIDAD_EVENTOS = ['mousemove', 'mousedown', 'keydown', 'touchstart', 'scroll'];
 let _inactividadTimer = null;
 let _inactividadUltimoReset = 0;
@@ -949,9 +962,9 @@ const ACTIVIDAD_KEY = 'mega_ultima_actividad';
 function _inactividadVencer() {
   let ultima = 0;
   try { ultima = parseInt(localStorage.getItem(ACTIVIDAD_KEY)) || 0; } catch(e) {}
-  const restante = INACTIVIDAD_LIMITE_MS - (Date.now() - ultima);
+  const restante = inactividadLimite() - (Date.now() - ultima);
   if (restante > 5000) { _inactividadTimer = setTimeout(_inactividadVencer, restante); return; }
-  toast('Se cerró la sesión por inactividad (1 hora sin uso)', 'error');
+  toast(inactividadLimite() === INACTIVIDAD_LIMITE_CORTO_MS ? 'Se cerró la sesión por inactividad (1 hora sin uso)' : 'Se cerró la sesión por inactividad (14 días sin uso)', 'error');
   doLogout();
 }
 function _resetTimerInactividad() {
@@ -960,7 +973,7 @@ function _resetTimerInactividad() {
   _inactividadUltimoReset = ahora;
   try { localStorage.setItem(ACTIVIDAD_KEY, String(ahora)); } catch(e) {}
   if (_inactividadTimer) clearTimeout(_inactividadTimer);
-  _inactividadTimer = setTimeout(_inactividadVencer, INACTIVIDAD_LIMITE_MS);
+  _inactividadTimer = setTimeout(_inactividadVencer, inactividadLimite());
 }
 function iniciarTimerInactividad() {
   INACTIVIDAD_EVENTOS.forEach(ev => document.addEventListener(ev, _resetTimerInactividad, { passive: true }));
@@ -1417,20 +1430,23 @@ function mostrarFormularioNuevaContrasena(accessToken) {
   document.getElementById('forgot-panel').style.display = 'none';
 
   const card = document.querySelector('.login-card');
-  const newPanel = document.createElement('div');
+  const newPanel = document.createElement('form');
   newPanel.id = 'nueva-pass-panel';
   newPanel.className = 'login-form';
+  newPanel.method = 'post';
+  newPanel.onsubmit = ev => { ev.preventDefault(); guardarNuevaContrasena(accessToken); };
   newPanel.innerHTML = `
     <p style="font-size:0.88rem;color:#444;text-align:center;margin-bottom:1rem">Elegí tu nueva contraseña para acceder al portal.</p>
+    <input type="email" name="email" autocomplete="username" value="${emailDelToken(accessToken)}" readonly tabindex="-1" aria-hidden="true" style="position:absolute;opacity:0;height:0;width:0;padding:0;border:0;pointer-events:none">
     <div class="pass-wrap">
-      <input type="password" id="nueva-pass" placeholder="Nueva contraseña (mínimo 6 caracteres)">
+      <input type="password" id="nueva-pass" name="password" placeholder="Nueva contraseña (mínimo 6 caracteres)" autocomplete="new-password">
       <button type="button" class="pass-toggle" onclick="togglePassVisibility('nueva-pass', this)" aria-label="Mostrar contraseña"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
     </div>
     <div class="pass-wrap">
-      <input type="password" id="nueva-pass-confirm" placeholder="Repetir contraseña">
+      <input type="password" id="nueva-pass-confirm" name="password-confirm" placeholder="Repetir contraseña" autocomplete="new-password">
       <button type="button" class="pass-toggle" onclick="togglePassVisibility('nueva-pass-confirm', this)" aria-label="Mostrar contraseña"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg></button>
     </div>
-    <button class="login-btn" onclick="guardarNuevaContrasena('${accessToken}')">Guardar contraseña</button>
+    <button type="submit" class="login-btn">Guardar contraseña</button>
     <div id="nueva-pass-msg"></div>
   `;
   card.appendChild(newPanel);
