@@ -506,8 +506,14 @@ async function verBoletaInq(pagoId, tipoPre, idPre) {
   return abrirBoletaPdfInq(item.rec);
 }
 
+// Las boletas nuevas se guardan una por archivo ("boletas/…", de UNA página): ese archivo se puede bajar tal cual.
+// Las viejas apuntan a un PDF con las boletas de muchos clientes: nunca se enlaza ese archivo, solo se baja la imagen
+// de la página propia (y si no se pudo armar, no hay botón de descarga).
+function boletaEsArchivoPropio(pdfPath) { return typeof pdfPath === 'string' && pdfPath.startsWith('boletas/'); }
+
 async function abrirBoletaPdfInq(pdfRec) {
   try {
+    const propio = boletaEsArchivoPropio(pdfRec.pdf_path);
     // Get signed URL
     const resp = await fetch(`${SB_URL}/storage/v1/object/sign/servicios/${pdfRec.pdf_path}`,
       { method: 'POST', headers: { 'Authorization': `Bearer ${currentUser?.token || SB_KEY}`, 'Content-Type': 'application/json' },
@@ -527,7 +533,7 @@ async function abrirBoletaPdfInq(pdfRec) {
         </div>
         <div id="boleta-canvas-wrap" style="padding:1rem;text-align:center;color:#888">⏳ Cargando...</div>
         <div style="padding:1rem;text-align:center">
-          <a href="${signedUrl}" download style="background:#e63946;color:white;padding:8px 20px;border-radius:8px;text-decoration:none;font-size:0.88rem">⬇ Descargar</a>
+          <a ${propio ? `href="${signedUrl}" ` : ''}download style="${propio ? '' : 'display:none;'}background:#e63946;color:white;padding:8px 20px;border-radius:8px;text-decoration:none;font-size:0.88rem">⬇ Descargar</a>
         </div>
       </div>`;
     document.body.appendChild(modal);
@@ -561,7 +567,7 @@ async function abrirBoletaPdfInq(pdfRec) {
       dlCanvas.toBlob(blob => {
         const url = URL.createObjectURL(blob);
         const dlLink = modal.querySelector('a[download]');
-        if (dlLink) { dlLink.href = url; dlLink.download = 'boleta.png'; }
+        if (dlLink && !propio) { dlLink.href = url; dlLink.download = 'boleta.png'; dlLink.style.display = ''; }
       }, 'image/png');
     } catch(e) {}
   } catch(e) {
