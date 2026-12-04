@@ -680,7 +680,7 @@ async function doLogin() {
     if (data.refresh_token) localStorage.setItem('inq_refresh_token', data.refresh_token);
 
     // Que el navegador ofrezca guardar la contraseña (ver ofrecerGuardarContrasena)
-    if (ofrecerGuardarContrasena(email, pass, usuarios[0]?.nombre) === 'recargar') { window.location.reload(); return; }
+    if (ofrecerGuardarContrasena(email, pass, usuarios[0]?.nombre, document.getElementById('login-panel')) === 'recargar') { window.location.reload(); return; }
 
     await cargarApp();
   } catch(e) {
@@ -690,16 +690,44 @@ async function doLogin() {
 
 // Una pantalla que ingresa sin cambiar de página (como este portal) no siempre hace que el navegador pregunte si
 // guardar la contraseña. En Chrome / Edge / Android se le entrega la credencial con la API de credenciales (muestra
-// el cartel de 'Guardar contraseña'). En Safari y Firefox, que no la tienen, se recarga la página: ven un ingreso
-// seguido de una navegación, que es lo que interpretan como 'ingresó bien'.
-function ofrecerGuardarContrasena(email, pass, nombre) {
+// el cartel de 'Guardar contraseña'). Safari y Firefox no la tienen: ahí se hace un ENVÍO NATIVO del mismo formulario
+// (con lo que escribió la persona) hacia un iframe oculto, que es lo que esos navegadores interpretan como 'ingresó
+// bien' y ofrecen guardar. Solo se hace cuando el ingreso / el cambio de clave YA salió bien (nunca con una clave
+// equivocada). Si no se puede armar el iframe, queda la recarga de la página de antes.
+// Devuelve 'api', 'iframe' o 'recargar'.
+function ofrecerGuardarContrasena(email, pass, nombre, formEl) {
   try {
     if (window.PasswordCredential && navigator.credentials && navigator.credentials.store) {
       navigator.credentials.store(new PasswordCredential({ id: email, password: pass, name: nombre || email })).catch(() => {});
       return 'api';
     }
   } catch(e) {}
+  if (formEl && enviarFormularioAIframeOculto(formEl)) return 'iframe';
   return 'recargar';
+}
+
+// Envía el formulario de forma nativa a un iframe oculto "about:blank": el navegador lo toma como un envío real, pero
+// la contraseña no sale del dispositivo (no hay pedido de red). form.submit() no dispara el evento 'submit', así que
+// no vuelve a entrar a doLogin / guardarNuevaContrasena.
+function enviarFormularioAIframeOculto(formEl) {
+  try {
+    let fr = document.getElementById('cred-frame');
+    if (!fr) {
+      fr = document.createElement('iframe');
+      fr.id = 'cred-frame';
+      fr.name = 'cred-frame';
+      fr.src = 'about:blank';
+      fr.tabIndex = -1;
+      fr.setAttribute('aria-hidden', 'true');
+      fr.style.cssText = 'position:absolute;width:0;height:0;border:0;visibility:hidden';
+      document.body.appendChild(fr);
+    }
+    formEl.method = 'post';
+    formEl.action = 'about:blank';
+    formEl.target = 'cred-frame';
+    formEl.submit();
+    return true;
+  } catch(e) { return false; }
 }
 
 async function mostrarFormularioCambioContrasena(token, usuarioId) {
@@ -774,6 +802,8 @@ async function confirmarCambioContrasena(token, usuarioId) {
     msg.textContent = '✓ Contraseña guardada. Ingresando...';
     msg.style.color = 'var(--green)';
     msg.style.display = 'block';
+    // Que el navegador ofrezca guardar la contraseña nueva (ver ofrecerGuardarContrasena). Ya salió bien: recién ahora.
+    try { ofrecerGuardarContrasena(currentUser?.email, nueva, '', document.getElementById('nueva-pass')?.form); } catch(e3) {}
     setTimeout(() => cargarApp(), 1000);
   } catch(e) { msg.textContent = 'Error: ' + e.message; msg.style.color = 'var(--accent)'; msg.style.display = 'block'; }
 }
@@ -830,6 +860,21 @@ function showLoginPanel() {
   document.querySelectorAll('.login-tab')[0].classList.add('active');
 }
 
+// Texto para la persona cuando Supabase rechaza el pedido de recuperación de contraseña.
+function mensajeErrorRecuperacion(status, data) {
+  const codigo = (data && (data.error_code || data.code)) || '';
+  if (status === 429 || /rate_limit/.test(String(codigo))) {
+    return 'Se pidieron demasiados links en poco tiempo. Esperá unos minutos (puede ser hasta una hora) y volvé a intentar, o pedile ayuda a la inmobiliaria.';
+  }
+  if (status === 400 || status === 422) {
+    return 'El email no parece válido. Revisalo e intentá de nuevo.';
+  }
+  if (status >= 500) {
+    return 'No pudimos enviar el email en este momento. Intentá de nuevo en unos minutos o comunicate con la inmobiliaria.';
+  }
+  return 'No se pudo enviar el link (error ' + status + '). Intentá de nuevo o comunicate con la inmobiliaria.';
+}
+
 async function doForgot() {
   const email = document.getElementById('forgot-email').value.trim();
   if (!email) { 
@@ -844,8 +889,17 @@ async function doForgot() {
       body: JSON.stringify({ email })
     });
     const el = document.getElementById('forgot-msg');
-    el.textContent = '✓ Si el email existe, recibirás el link en minutos. Revisá también la carpeta de Spam / No deseados.';
-    el.className = 'login-msg success';
+    if (r.ok) {
+      // Supabase responde OK también cuando el email no existe (a propósito, para no revelar quién tiene cuenta).
+      el.textContent = '✓ Si el email existe, recibirás el link en minutos. Revisá también la carpeta de Spam / No deseados.';
+      el.className = 'login-msg success';
+    } else {
+      // Antes se mostraba "✓ recibirás el link" aunque Supabase hubiera devuelto un error (límite de envíos,
+      // email mal escrito, falla del servidor de correo): la persona esperaba un mail que nunca iba a llegar.
+      const data = await r.json().catch(() => ({}));
+      el.textContent = mensajeErrorRecuperacion(r.status, data);
+      el.className = 'login-msg error';
+    }
   } catch(e) {
     const el = document.getElementById('forgot-msg');
     el.textContent = 'Error al enviar. Intentá de nuevo.';
@@ -1513,8 +1567,10 @@ async function guardarNuevaContrasena(accessToken) {
         });
       }
     } catch(e2) { console.warn('No se pudo limpiar temp_password:', e2); }
-    msg.textContent = '✓ Contraseña guardada. Iniciá sesión.'; 
+    msg.textContent = '✓ Contraseña guardada. Iniciá sesión.';
     msg.className = 'login-msg success';
+    // Que el navegador ofrezca guardar la contraseña nueva (ver ofrecerGuardarContrasena). Ya salió bien: recién ahora.
+    try { ofrecerGuardarContrasena(emailDelToken(accessToken), pass, '', document.getElementById('nueva-pass-panel')); } catch(e3) {}
     // Show login after 2 seconds
     setTimeout(() => {
       document.getElementById('nueva-pass-panel')?.remove();
