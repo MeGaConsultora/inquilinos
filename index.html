@@ -186,6 +186,19 @@
      entrar en una pantalla chica; con scroll horizontal, el botón de
      adjunto —última columna— quedaba invisible para buena parte de los
      inquilinos, que nunca llegaban a descubrirlo) */
+  /* HONORARIOS PENDIENTES — tarjeta aparte (solo aparece si hay deuda de honorarios) */
+  .honorarios-card { border:1px solid #f3c6c6; background:#fff0f0; border-radius:12px; padding:0.9rem 1rem; margin-bottom:1.2rem; }
+  .honorarios-top { display:flex; align-items:center; justify-content:space-between; gap:0.5rem; margin-bottom:0.6rem; }
+  .honorarios-titulo { font-family:'DM Serif Display',serif; font-size:1.05rem; }
+  .honorarios-total .lbl { font-size:0.66rem; font-weight:600; letter-spacing:.06em; text-transform:uppercase; color:#999; margin-bottom:2px; }
+  .honorarios-total .val { font-size:1.25rem; font-weight:700; color:var(--accent); margin-bottom:0.6rem; }
+  .honorarios-fila { display:flex; align-items:center; justify-content:space-between; gap:0.75rem; padding:7px 0; border-top:1px solid rgba(0,0,0,0.07); font-size:0.85rem; }
+  .honorarios-fila .izq { display:flex; flex-direction:column; gap:1px; min-width:0; }
+  .honorarios-fila .mes { font-weight:600; }
+  .honorarios-fila .det { color:#777; font-size:0.76rem; }
+  .honorarios-fila .est { font-weight:600; color:var(--accent); white-space:nowrap; text-align:right; }
+  .honorarios-fila.ok .est { color:var(--green); }
+  .honorarios-nota { font-size:0.74rem; color:#888; line-height:1.45; margin-top:0.6rem; }
   .mas-meses { text-align:center; margin-top:0.7rem; }
   .mas-meses button { background:none; border:1.5px solid var(--border); border-radius:8px; padding:6px 14px; font-family:'DM Sans',sans-serif; font-size:0.82rem; color:#666; cursor:pointer; }
   .mas-meses button:hover { border-color:var(--ink); color:var(--ink); }
@@ -1219,13 +1232,43 @@ async function cargarApp() {
       });
     } catch(e) { console.error('Error loading noticias_portal:', e); }
 
-    renderApp(usuario, contratos, todosPagos, extrasMap, suministros, pagosSuministros, noticias);
+    // Honorarios de inicio de contrato (solo la parte del inquilino, de SUS contratos): los devuelve una función de la
+    // base (sql 19). Si todavía no existe o falla, simplemente no se muestra la tarjeta.
+    let honorarios = [];
+    try {
+      const h = await sbRpc('portal_inquilino_honorarios');
+      if (Array.isArray(h)) honorarios = h;
+    } catch(e) { console.warn('Honorarios no disponibles:', e.message); }
+
+    renderApp(usuario, contratos, todosPagos, extrasMap, suministros, pagosSuministros, noticias, honorarios);
   } catch(e) {
     document.getElementById('loading').innerHTML = `<p style="color:var(--accent)">Error al cargar datos: ${e.message}</p>`;
   }
 }
 
-function renderApp(usuario, contratos, todosPagos, extrasMap, suministros=[], pagosSuministros=[], noticias=[]) {
+// Tarjeta "Honorarios de inicio de contrato": solo si el contrato tiene honorarios pendientes (si no, devuelve '').
+// cuotas = filas de portal_inquilino_honorarios() de UN contrato: { mes, monto, pagado, saldo }.
+// Va aparte del alquiler y los servicios (no suma al "Saldo pendiente" de los meses): los honorarios se pagan por cuotas
+// sueltas, que muchas veces no coinciden con un mes.
+function htmlTarjetaHonorarios(cuotas) {
+  const lista = (cuotas || []).filter(q => (q.monto || 0) > 0).sort((a, b) => String(a.mes).localeCompare(String(b.mes)));
+  const adeudado = lista.reduce((s, q) => s + (q.saldo || 0), 0);
+  if (adeudado <= 0.004) return '';
+  const filas = lista.map(q => {
+    const debe = (q.saldo || 0) > 0.004;
+    const det = (q.pagado || 0) > 0.004 ? `Cuota ${formatMoney(q.monto)} · Pagaste ${formatMoney(q.pagado)}` : `Cuota ${formatMoney(q.monto)}`;
+    return `<div class="honorarios-fila ${debe ? '' : 'ok'}"><div class="izq"><span class="mes">${formatDate(q.mes)}</span><span class="det">${det}</span></div><span class="est">${debe ? 'Debés ' + formatMoney(q.saldo) : '✓ Pagada'}</span></div>`;
+  }).join('');
+  return `
+    <div class="honorarios-card">
+      <div class="honorarios-top"><span class="honorarios-titulo">Honorarios de inicio de contrato</span><span class="badge badge-red">Pendiente</span></div>
+      <div class="honorarios-total"><div class="lbl">Total adeudado</div><div class="val">${formatMoney(adeudado)}</div></div>
+      ${filas}
+      <div class="honorarios-nota">Se pagan aparte del alquiler y los servicios: no están incluidos en el "Saldo pendiente" de arriba.</div>
+    </div>`;
+}
+
+function renderApp(usuario, contratos, todosPagos, extrasMap, suministros=[], pagosSuministros=[], noticias=[], honorarios=[]) {
   document.getElementById('loading').style.display = 'none';
   document.getElementById('content').style.display = 'block';
   window._extrasMapPortal = extrasMap;
@@ -1467,6 +1510,8 @@ function renderApp(usuario, contratos, todosPagos, extrasMap, suministros=[], pa
             ${c.servicios_inquilino ? `<div class="info-item"><label>A tu cargo</label><span>${c.servicios_inquilino}</span></div>` : ''}
             <div class="info-item"><label>Saldo pendiente</label><span class="${totalPend>0?'saldo-pend':'saldo-ok'}">${totalPend>0?formatMoney(totalPend):'✓ Al día'}</span></div>
           </div>
+
+          ${htmlTarjetaHonorarios(honorarios.filter(h => h.contrato_id === c.id))}
 
           <div class="section-title">Detalle de pagos</div>
           <div class="table-wrap">
